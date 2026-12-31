@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Мои расходы</title><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Расходы">
+<meta name="claude:search" content="Личный учёт расходов: категории, походы в магазины с покупками, фото чеков и круговая диаграмма за месяц или год. Тёмный интерфейс с тремя вкладками.">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#14161c;--card:#1d2029;--line:#2c303c;--text:#eef0f5;--mute:#9aa0b1;--acc:#9db4ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 Manrope,system-ui,sans-serif;padding:env(safe-area-inset-top,0) 0 calc(90px + env(safe-area-inset-bottom,0px))}
+main{max-width:620px;margin:auto;padding:24px 18px}
+h1{font-size:26px;margin:0 0 4px;font-weight:800}
+.mute{color:var(--mute)}.big{font-size:38px;font-weight:800;margin:0 0 18px}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
+input,select{width:100%;min-width:0}
+.primary{background:var(--acc);color:#14161c;border:0;font-weight:800;width:100%;margin-top:14px}
+.row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:14px 2px}
+.row span:nth-child(2){flex:1}.dot{width:12px;height:12px;border-radius:50%;flex:none}
+.g{display:flex;gap:8px;margin:8px 0}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:6px;background:var(--card);border-top:1px solid var(--line);padding:10px 10px calc(10px + env(safe-area-inset-bottom,0px))}
+nav button{flex:1;max-width:180px;border:0;background:none;color:var(--mute)}
+nav button.on,.on{background:var(--line);color:var(--text)}
+img{max-width:100%;border-radius:10px;margin-top:12px}
+svg{display:block;width:260px;max-width:100%;margin:8px auto 16px}
+input,select{font-size:16px}button{touch-action:manipulation;min-height:44px}main{padding-top:calc(24px + env(safe-area-inset-top,0px))}body{padding-top:0}
+</style></head><body>
+<main id="m"></main>
+<nav id="nav"></nav>
+<script>
+const $=id=>document.getElementById(id),SYM={UAH:'₴',USD:'$',EUR:'€'};
+const COL=['#9db4ff','#f4a27a','#7fd1b9','#e8cf6a','#d69be8','#ef7f98','#83c5ee','#b5d17c'];
+let S={cats:['Продукты','Кафе','Транспорт','Дом','Здоровье','Развлечения'],recs:[],rate:{UAH:50,USD:1.15,EUR:1}};
+let tab=0,cat=null,rec=null,draft=null,mode='m',when=new Date(),sample=null,db=null,canSave=true,msg='',busy=false;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const money=(n,c='EUR')=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' '+SYM[c];
+const color=c=>{S.col??={};S.col[c]??=COL[Object.keys(S.col).length%COL.length];return S.col[c]};
+let edit=false;
+function purge(){const d=new Date();d.setMonth(d.getMonth()-3);let n=0;S.recs.forEach(r=>{if(r.photo&&+r.id<d.getTime()){r.photo='';n++}});if(n)save()}
+function dropCat(c){const used=S.recs.some(r=>r.cat==c||r.items.some(i=>i.c==c));S.cats=S.cats.filter(x=>x!=c);
+let to=S.cats.includes('Другое')?'Другое':S.cats[0];if((used&&c!='Другое')||!to){to='Другое';if(!S.cats.includes(to))S.cats.push(to)}
+S.recs.forEach(r=>{if(r.cat==c)r.cat=to;r.items.forEach(i=>{if(i.c==c)i.c=to})});if(draft.cat==c)draft.cat=to;draft.items.forEach(i=>{if(i.c==c)i.c=''});save()}
+const sum=a=>a.reduce((s,r)=>s+r.eur,0);
+const today=()=>new Date().toLocaleDateString('sv');
+const day=d=>new Date(d+'T12:00').toLocaleDateString(loc(),{day:'numeric',month:'long',year:'numeric'});
+const blank=()=>({cat:S.cats[0],store:'',date:today(),cur:'UAH',items:[{n:'',p:''}],photo:''});
+const split=r=>{const o={};r.items.forEach(i=>{const c=i.c||r.cat;o[c]=(o[c]||0)+(+i.p||0)});return Object.entries(o).map(([c,t])=>({...r,cat:c,total:t,eur:r.eur*t/r.total}))};
+function save(){if(!db||!canSave){msg='Браузер не даёт сохранить данные: после перезагрузки они пропадут.';return}
+const t=db.transaction('s','readwrite');t.objectStore('s').put(S,'state');t.onerror=t.onabort=()=>{msg='Не удалось сохранить. Возможно, в браузере закончилось место.';render()}}
+function load(){try{const o=indexedDB.open('rashody',1);o.onupgradeneeded=()=>o.result.createObjectStore('s');
+o.onsuccess=()=>{db=o.result;const g=db.transaction('s').objectStore('s').get('state');g.onsuccess=()=>{if(g.result)S=g.result;draft=blank();purge();render();rates()};g.onerror=()=>{canSave=false}}}catch(e){canSave=false}}
+const row=(act,arg,c,title,sub,val)=>`<button class="row" data-a="${act}" data-v="${esc(arg)}"><span class="dot" style="background:${c}"></span><span>${esc(title)}<br><small class="mute">${esc(sub)}</small></span><b>${val}</b></button>`;
+const local=!window.claude;
+const getKey=()=>{try{return localStorage.getItem('geminikey')||''}catch(e){return''}};
+async function ask(prompt,{images}){
+const data=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result.split(',')[1]);f.onerror=no;f.readAsDataURL(images)});
+const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':getKey()},
+body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data}},{text:prompt}]}],generationConfig:{responseMimeType:'application/json'}})});
+const j=await res.json();if(!res.ok)throw{api:j.error?.message||res.status};
+const t=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');return JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1))}
+const useKey=()=>{if(local)sample=getKey()?{json:ask}:null};
+const UK={'Изменить':'Змінити','Готово':'Готово','Другое':'Інше','Выше':'Вище','Ниже':'Нижче','Удалить?':'Видалити?','Тип товара':'Тип товару','При удалении категории её траты переходят в «Другое».':'Під час видалення категорії її витрати переходять в «Інше».','Фото хранятся 3 месяца после добавления чека.':'Фото зберігаються 3 місяці після додавання чека.','Сфотографировать':'Сфотографувати','Выбрать из галереи':'Вибрати з галереї','Сохранять фото чека':'Зберігати фото чека','Копия данных':'Копія даних','Сохранить копию':'Зберегти копію','Загрузить копию':'Завантажити копію','Копия загружена.':'Копію завантажено.','Это не файл копии расходов.':'Це не файл копії витрат.','Обновить курс':'Оновити курс','Не удалось обновить курс. Проверь интернет.':'Не вдалося оновити курс. Перевір інтернет.','Расходы':'Витрати','Новый чек':'Новий чек','Диаграмма':'Діаграма','Язык':'Мова','Продукты':'Продукти','Кафе':'Кафе','Дом':'Дім','Здоровье':'Здоров’я','Развлечения':'Розваги','Назад':'Назад','Удалить весь чек':'Видалити весь чек','Фото чека':'Фото чека','Здесь пока нет трат. Добавь чек на вкладке «Новый чек».':'Тут поки немає витрат. Додай чек на вкладці «Новий чек».','Удалить категорию':'Видалити категорію','за всё время':'за весь час','Выбери фото и нажми «Распознать чек». Проверь результат перед сохранением.':'Вибери фото й натисни «Розпізнати чек». Перевір результат перед збереженням.','Чтобы товары распознавались, вставь ниже свой ключ Gemini API.':'Щоб товари розпізнавалися, встав нижче свій ключ Gemini API.','Фото сохранится вместе с чеком. Распознавание здесь сейчас недоступно.':'Фото збережеться разом із чеком. Розпізнавання тут зараз недоступне.','Ключ Gemini API':'Ключ Gemini API','Распознать чек':'Розпізнати чек','Удалить фото':'Видалити фото','Основная категория. У любого товара ниже можно выбрать другую.':'Основна категорія. Для будь-якого товару нижче можна вибрати іншу.','Основная категория':'Основна категорія','Категория товара':'Категорія товару','Своя категория':'Своя категорія','Добавить':'Додати','Магазин':'Магазин','Дата':'Дата','Что купил':'Що купив','Сумма':'Сума','Убрать строку':'Прибрати рядок','Ещё товар':'Ще товар','Сохранить чек':'Зберегти чек','Курс за 1 €':'Курс за 1 €','Это примерные значения, впиши актуальные. Новый курс действует только на новые чеки.':'Це приблизні значення, впиши актуальні. Новий курс діє лише на нові чеки.','Новый курс действует только на новые чеки.':'Новий курс діє лише на нові чеки.','Месяц':'Місяць','Год':'Рік','Вперёд':'Уперед','По магазинам':'За магазинами','За этот период трат нет.':'За цей період витрат немає.','По месяцам':'За місяцями','По дням':'За днями','Расходы по категориям':'Витрати за категоріями','Браузер не даёт сохранить данные: после перезагрузки они пропадут.':'Браузер не дає зберегти дані: після перезавантаження вони зникнуть.','Не удалось сохранить. Возможно, в браузере закончилось место.':'Не вдалося зберегти. Можливо, у браузері закінчилося місце.','Не получилось открыть фото. Подойдут JPG, PNG или WebP.':'Не вдалося відкрити фото. Підійдуть JPG, PNG або WebP.','Распознаю чек…':'Розпізнаю чек…','Проверь товары, суммы и валюту, потом сохрани.':'Перевір товари, суми й валюту, потім збережи.','Нажми ещё раз, чтобы удалить':'Натисни ще раз, щоб видалити','Укажи магазин, дату, хотя бы одну сумму и курс валюты.':'Вкажи магазин, дату, хоча б одну суму й курс валюти.'},UKP={'Походов: ':'Походів: ','Самый высокий столбик: ':'Найвищий стовпчик: ','. Нажми на столбик, чтобы увидеть покупки.':'. Натисни на стовпчик, щоб побачити покупки.','Не удалось распознать чек. Заполни вручную или выбери фото ещё раз.':'Не вдалося розпізнати чек. Заповни вручну або вибери фото ще раз.',' Ответ API: ':' Відповідь API: ','Курс обновлён ':'Курс оновлено '};
+const tr=t=>{if(S.lang!='uk')return t;const k=t.trim();if(UK[k])return t.replace(k,UK[k]);for(const p in UKP)t=t.replace(p,UKP[p]);return t};
+const loc=()=>S.lang=='uk'?'uk-UA':'ru-RU';
+function translate(){document.documentElement.lang=S.lang||'ru';if(S.lang!='uk')return;const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode())if(!n.parentElement.closest('script'))n.nodeValue=tr(n.nodeValue);
+document.querySelectorAll('[placeholder],[aria-label],[alt]').forEach(e=>['placeholder','aria-label','alt'].forEach(a=>{if(e.hasAttribute(a))e.setAttribute(a,tr(e.getAttribute(a)))}))}
+async function backup(){const f=new File([JSON.stringify(S)],'rashody-kopiya.json',{type:'application/json'});
+if(/iPhone|iPad/.test(navigator.userAgent)&&navigator.canShare?.({files:[f]}))return navigator.share({files:[f]}).catch(()=>{});
+const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()}
+async function restore(file){try{const o=JSON.parse(await file.text());if(!Array.isArray(o.recs)||!Array.isArray(o.cats))throw 0;
+const have=new Set(S.recs.map(r=>r.id)),add=o.recs.filter(r=>!have.has(r.id));S.recs.push(...add);S.cats=[...new Set([...S.cats,...o.cats])];msg='Копия загружена.';save()}catch(e){msg='Это не файл копии расходов.'}render()}
+const langs=()=>(local?`<h1>Копия данных</h1><p><button data-a="backup">Сохранить копию</button></p><p>Загрузить копию</p><input type="file" id="restore" accept=".json,application/json">`:'')+`<h1>Язык</h1><div class="g">${[['ru','Русский'],['uk','Українська']].map(([v,n])=>`<button data-a="lang" data-v="${v}" class="${(S.lang||'ru')==v?'on':''}">${n}</button>`).join('')}</div>`;
+async function rates(){if(!local)return;try{const j=await(await fetch('https://open.er-api.com/v6/latest/EUR')).json();if(j.result!='success')throw 0;S.rate.UAH=Math.round(j.rates.UAH*100)/100;S.rate.USD=Math.round(j.rates.USD*10000)/10000;S.rateDate=new Date(j.time_last_update_unix*1000).toLocaleDateString('ru-RU');save();render()}catch(e){msg='Не удалось обновить курс. Проверь интернет.';render()}}
+function home(){
+if(rec){const r=S.recs.find(x=>x.id==rec);return `<button data-a="back" aria-label="Назад">←</button><h1>${esc(r.store)}</h1><div class="mute">${day(r.date)}</div>
+${r.items.map(i=>`<div class="row"><span class="dot" style="background:${color(i.c||r.cat)}"></span><span>${esc(i.n)}<br><small class="mute">${i.t?esc(i.t)+', ':''}<span>${esc(i.c||r.cat)}</span></small></span><b>${money(+i.p,r.cur)}</b></div>`).join('')}
+<p class="big">${money(r.total,r.cur)}</p>${r.cur!='EUR'?`<p class="mute">≈ ${money(r.eur)}</p>`:''}${r.photo?`<img src="${esc(r.photo)}" alt="Фото чека">`:''}<p><button data-a="del">Удалить весь чек</button></p>`}
+if(cat){const l=S.recs.flatMap(split).filter(r=>r.cat==cat).sort((a,b)=>b.date.localeCompare(a.date));return `<button data-a="back" aria-label="Назад">←</button><h1>${esc(cat)}</h1><p class="big">${money(sum(l))}</p>
+${l.map(r=>row('rec',r.id,color(cat),r.store,day(r.date),money(r.total,r.cur))).join('')||'<p class="mute">Здесь пока нет трат. Добавь чек на вкладке «Новый чек».</p><button data-a="delcat">Удалить категорию</button>'}`}
+if(edit)return `<h1>Расходы</h1><button data-a="edit">Готово</button><p class="mute">При удалении категории её траты переходят в «Другое».</p>`+S.cats.map((c,k)=>`<div class="row"><span class="dot" style="background:${color(c)}"></span><span>${esc(c)}</span><button data-a="up" data-v="${k}" aria-label="Выше" ${k?'':'disabled'}>↑</button><button data-a="down" data-v="${k}" aria-label="Ниже" ${k<S.cats.length-1?'':'disabled'}>↓</button><button data-a="drop" data-v="${esc(c)}" aria-label="Удалить категорию">✕</button></div>`).join('');
+return `<button data-a="edit" style="float:right">Изменить</button><h1>Расходы</h1><div class="mute">за всё время</div><p class="big">${money(sum(S.recs))}</p>`+S.cats.map(c=>{const l=S.recs.flatMap(split).filter(r=>r.cat==c);return row('cat',c,color(c),c,'Походов: '+l.length,money(sum(l)))}).join('')}
+function form(){const d=draft,opt=(a,v)=>a.map(x=>`<option value="${esc(x)}" ${x==v?'selected':''}>${esc(x)}</option>`).join('');
+return `<h1>Новый чек</h1>
+<p>${sample?'Выбери фото и нажми «Распознать чек». Проверь результат перед сохранением.':local?'Чтобы товары распознавались, вставь ниже свой ключ Gemini API.':'Фото сохранится вместе с чеком. Распознавание здесь сейчас недоступно.'}</p>
+${local?`<div class="g"><input type="password" id="key" placeholder="Ключ Gemini API" aria-label="Ключ Gemini API" value="${esc(getKey())}"></div>`:''}
+<p>Сфотографировать</p><input type="file" id="cam" accept="image/*" capture="environment" ${busy?'disabled':''}><p>Выбрать из галереи</p><input type="file" id="file" accept="image/jpeg,image/png,image/webp" ${busy?'disabled':''}>
+<p><label><input type="checkbox" id="keep" style="width:auto" ${S.noPhoto?'':'checked'}> <span>Сохранять фото чека</span></label><br><small class="mute">Фото хранятся 3 месяца после добавления чека.</small></p>${d.photo?`<img src="${d.photo}" alt="Фото чека" style="max-height:220px">`:''}
+${d.photo?`<div class="g"><button data-a="recognize" ${busy||!sample?'disabled':''}>Распознать чек</button><button data-a="nophoto" ${busy?'disabled':''}>Удалить фото</button></div>`:''}
+<p class="mute">Основная категория. У любого товара ниже можно выбрать другую.</p><div class="g"><select data-f="cat" aria-label="Основная категория">${opt(S.cats,d.cat)}</select></div>
+<div class="g"><input id="newcat" placeholder="Своя категория"><button data-a="addcat">Добавить</button></div>
+<div class="g"><input data-f="store" placeholder="Магазин" value="${esc(d.store)}"></div>
+<div class="g"><input type="date" data-f="date" value="${esc(d.date)}" aria-label="Дата"><select data-f="cur" aria-label="Валюта">${opt(Object.keys(SYM),d.cur)}</select></div>
+${d.items.map((i,k)=>`<div class="g"><input data-i="${k}" data-k="n" placeholder="Что купил" value="${esc(i.n)}"><input data-i="${k}" data-k="p" type="number" step="0.01" placeholder="Сумма" style="width:110px" value="${esc(i.p)}"><button data-a="rm" data-v="${k}" aria-label="Убрать строку">✕</button></div><div class="g" style="margin:0 0 18px"><input data-i="${k}" data-k="t" placeholder="Тип товара" value="${esc(i.t||'')}"><select data-i="${k}" data-k="c" aria-label="Категория товара">${opt(S.cats,i.c||d.cat)}</select></div>`).join('')}
+<button data-a="item">Ещё товар</button><p class="big" id="tot">${money(total(),d.cur)}</p>
+<button class="primary" data-a="save" ${busy?'disabled':''}>Сохранить чек</button>
+<h3>Курс за 1 €</h3>${local?`<button data-a="rates">Обновить курс</button>`:''}<div class="g"><label>₴<input type="number" data-r="UAH" value="${S.rate.UAH}"></label><label>$<input type="number" step="0.01" data-r="USD" value="${S.rate.USD}"></label></div>${S.rateDate&&local?`<small class="mute">Курс обновлён ${S.rateDate}</small><br><small class="mute">Новый курс действует только на новые чеки.</small><br><a href="https://www.exchangerate-api.com" target="_blank" style="color:var(--acc)">Rates By Exchange Rate API</a>`:'<small class="mute">Это примерные значения, впиши актуальные. Новый курс действует только на новые чеки.</small>'}`}
+const total=()=>Math.round(draft.items.reduce((s,i)=>s+(+i.p||0),0)*100)/100;
+let sel=0;
+function bars(l){const year=mode=='y',n=year?12:new Date(when.getFullYear(),when.getMonth()+1,0).getDate(),at=r=>+(year?r.date.slice(5,7):r.date.slice(8)),w=310/n;
+const max=Math.max(...Array.from({length:n},(_,k)=>sum(l.filter(r=>at(r)==k+1))),.01);let s='';
+for(let k=1;k<=n;k++){let y=110;l.filter(r=>at(r)==k).forEach(r=>{const h=Math.max(0,r.eur/max*100);y-=h;s+=`<rect x="${(k-1)*w+1}" y="${y}" width="${w-2}" height="${h}" fill="${color(r.cat)}"/>`});
+if(year||k==1||k%5==0)s+=`<text x="${(k-.5)*w}" y="124" text-anchor="middle" font-size="9" fill="#9aa0b1">${k}</text>`;
+s+=`<rect data-a="day" data-v="${k}" x="${(k-1)*w}" y="0" width="${w}" height="128" fill="#fff" fill-opacity="${sel==k?.1:0}" style="cursor:pointer"/>`}
+const picked=l.filter(r=>at(r)==sel);
+return `<h3>${year?'По месяцам':'По дням'}</h3><p class="mute">Самый высокий столбик: ${money(max<.02?0:max)}. Нажми на столбик, чтобы увидеть покупки.</p><svg viewBox="0 0 310 128" style="width:100%">${s}</svg>`+(sel?`<b>${year?new Date(when.getFullYear(),sel-1,1).toLocaleDateString(loc(),{month:'long'}):day(picked[0]?.date||when.toLocaleDateString('sv').slice(0,8)+String(sel).padStart(2,'0'))}: ${money(sum(picked))}</b>`+picked.map(r=>row('open',r.id,color(r.cat),r.items.filter(i=>(i.c||S.recs.find(x=>x.id==r.id).cat)==r.cat).map(i=>i.n).filter(Boolean).join(', ')||r.cat,r.store,money(r.total,r.cur))).join(''):'')}
+async function shrink(r){if(S.noPhoto){r.photo='';return save()}if(!r.photo)return save();const i=new Image();i.src=r.photo;try{await i.decode();const k=Math.min(1,700/i.width,2000/i.height),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);const u=c.toDataURL('image/jpeg',.55);if(u.length<r.photo.length)r.photo=u}catch(e){}save()}
+function picker(){const y=when.getFullYear(),now=new Date().getFullYear(),ys=[...new Set([y,...S.recs.map(r=>+r.date.slice(0,4)),...Array.from({length:7},(_,k)=>now-5+k)])].sort();
+const o=(v,t,c)=>`<option value="${v}" ${v==c?'selected':''}>${t}</option>`;
+return (mode=='m'?`<select id="pm" aria-label="Месяц">${Array.from({length:12},(_,k)=>o(k,new Date(2000,k,1).toLocaleDateString(loc(),{month:'long'}),when.getMonth())).join('')}</select>`:'')+`<select id="py" aria-label="Год">${ys.map(v=>o(v,v,y)).join('')}</select>`}
+function chart(){const y=when.getFullYear(),key=mode=='y'?String(y):when.toLocaleDateString('sv').slice(0,7),l=S.recs.filter(r=>r.date.startsWith(key)).flatMap(split),all=sum(l);
+const group=f=>Object.entries(l.reduce((o,r)=>(o[r[f]]=(o[r[f]]||0)+r.eur,o),{})).sort((a,b)=>b[1]-a[1]);
+let off=0,arcs='';group('cat').forEach(([c,v])=>{const p=v/all*100,a=(off+p/2)/100*2*Math.PI-Math.PI/2;
+arcs+=`<circle r="70" cx="100" cy="100" fill="none" stroke="${color(c)}" stroke-width="42" pathLength="100" stroke-dasharray="${p} ${100-p}" stroke-dashoffset="${-off}" transform="rotate(-90 100 100)"/>`;
+if(p>=6)arcs+=`<text x="${100+70*Math.cos(a)}" y="${104+70*Math.sin(a)}" text-anchor="middle" font-size="11" font-weight="800" fill="#14161c" data-top>${Math.round(p)}%</text>`;off+=p});
+const labels=arcs.match(/<text.*?<\/text>/g)||[];arcs=arcs.replace(/<text.*?<\/text>/g,'')+labels.join('');
+return `<h1>Диаграмма</h1><div class="g"><button data-a="mode" data-v="m" class="${mode=='m'?'on':''}">Месяц</button><button data-a="mode" data-v="y" class="${mode=='y'?'on':''}">Год</button></div>
+<div class="g" style="justify-content:space-between;align-items:center"><button data-a="move" data-v="-1" aria-label="Назад">‹</button><span style="display:flex;gap:8px">${picker()}</span><button data-a="move" data-v="1" aria-label="Вперёд">›</button></div>
+${l.length?`<svg viewBox="0 0 200 200" role="img" aria-label="Расходы по категориям">${arcs}</svg><p class="big" style="text-align:center">${money(all)}</p>`+bars(l)+group('cat').map(([c,v])=>`<div class="row"><span class="dot" style="background:${color(c)}"></span><span>${esc(c)}</span><b>${money(v)}</b></div>`).join('')+'<h3>По магазинам</h3>'+group('store').map(([c,v])=>`<div class="row"><span></span><span>${esc(c)}</span><b>${money(v)}</b></div>`).join(''):'<p class="mute">За этот период трат нет.</p>'}`}
+function render(){$('m').innerHTML=(msg?`<p role="alert" style="color:#f4a27a">${esc(msg)}</p>`:'')+[home,form,chart,langs][tab]();
+$('nav').innerHTML=['Расходы','Новый чек','Диаграмма','Язык'].map((n,i)=>`<button data-a="tab" data-v="${i}" class="${i==tab?'on':''}">${n}</button>`).join('');translate()}
+async function photo(file){const d=draft;
+try{const b=await createImageBitmap(file),k=Math.min(1,1400/Math.max(b.width,b.height)),c=document.createElement('canvas');c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);d.photo=c.toDataURL('image/jpeg',.8)}
+catch(e){msg='Не получилось открыть фото. Подойдут JPG, PNG или WebP.';return render()}
+msg='';render()}
+async function recognize(){const d=draft;if(!sample||!d.photo||busy)return;
+const blob=new Blob([Uint8Array.from(atob(d.photo.split(',')[1]),c=>c.charCodeAt(0))],{type:'image/jpeg'});busy=true;msg='Распознаю чек…';render();
+try{const r=await sample.json(`На фото кассовый чек. Ответь только JSON: {"store":"название","date":"ГГГГ-ММ-ДД или пусто","currency":"UAH|USD|EUR","category":"одна из: ${S.cats.join(', ')}","items":[{"n":"товар","p":итоговая цена строки числом,"c":"категория этого товара из того же списка","t":"что это за товар, 1-2 слова: напиток, еда, бытовая химия и т.п."}]}. Поле t пиши на ${S.lang=='uk'?'украинском':'русском'} языке. Скидки учти так, чтобы сумма строк равнялась итогу чека.`,{images:blob});
+d.store=String(r.store||'');if(/^\d{4}-\d\d-\d\d$/.test(r.date))d.date=r.date;if(SYM[r.currency])d.cur=r.currency;if(S.cats.includes(r.category))d.cat=r.category;
+if(Array.isArray(r.items)&&r.items.length)d.items=r.items.map(i=>({n:String(i.n||''),p:+i.p||0,c:S.cats.includes(i.c)?i.c:'',t:String(i.t||'')}));d.rec=true;msg='Проверь товары, суммы и валюту, потом сохрани.'}
+catch(e){msg='Не удалось распознать чек. Заполни вручную или выбери фото ещё раз.'+(e?.api?' Ответ API: '+e.api:'')}
+busy=false;render()}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;if(!busy)msg='';if(['tab','mode','move'].includes(a))sel=0;if(a=='tab')edit=false;if(a=='day')sel=+v;if(a=='open'){tab=0;rec=v;cat=null}
+if(a=='tab'){tab=+v;cat=rec=null}else if(a=='cat')cat=v;else if(a=='rec')rec=v;else if(a=='back'){rec?rec=null:cat=null}
+else if(a=='del'||a=='delcat'){if(!b.dataset.sure){b.dataset.sure=1;b.textContent=tr('Нажми ещё раз, чтобы удалить');return}
+if(a=='del'){S.recs=S.recs.filter(r=>r.id!=rec);rec=null}else{S.cats=S.cats.filter(c=>c!=cat);cat=null;if(!S.cats.length)S.cats=['Другое'];draft.cat=S.cats[0];draft.items.forEach(i=>{if(!S.cats.includes(i.c))i.c=''})}save()}
+else if(a=='addcat'){const n=$('newcat').value.trim();if(n){if(!S.cats.includes(n))S.cats.push(n);draft.cat=n;save()}}
+else if(a=='recognize'){recognize();return}else if(a=='nophoto'){{const d=draft;d.photo='';if(d.rec){d.store='';d.items=[{n:'',p:''}];d.rec=false}}}
+else if(a=='lang'){S.lang=v;save()}else if(a=='rates'){rates();return}else if(a=='backup'){backup();return}else if(a=='edit')edit=!edit;else if(a=='up'||a=='down'){const k=+v,j=a=='up'?k-1:k+1;[S.cats[k],S.cats[j]]=[S.cats[j],S.cats[k]];save()}
+else if(a=='drop'){if(!b.dataset.sure){b.dataset.sure=1;b.textContent=tr('Удалить?');return}dropCat(v)}else if(a=='item')draft.items.push({n:'',p:''});else if(a=='rm'){draft.items.splice(+v,1);if(!draft.items.length)draft.items=[{n:'',p:''}]}
+else if(a=='mode')mode=v;else if(a=='move')when=mode=='y'?new Date(when.getFullYear()+ +v,when.getMonth(),1):new Date(when.getFullYear(),when.getMonth()+ +v,1);
+else if(a=='save'){const d=draft,t=total();if(!d.store.trim()||!d.date||t<=0||!(S.rate[d.cur]>0))msg='Укажи магазин, дату, хотя бы одну сумму и курс валюты.';
+else{S.recs.push({...d,id:String(Date.now()),store:d.store.trim(),items:d.items.filter(i=>i.n||+i.p),total:t,eur:t/S.rate[d.cur]});cat=rec=null;tab=0;shrink(S.recs.at(-1));draft=blank()}}
+render()});
+document.addEventListener('input',e=>{const t=e.target,x=t.dataset;if(x.f)draft[x.f]=t.value;else if(x.i)draft.items[x.i][x.k]=t.value;else if(x.r){S.rate[x.r]=+t.value;save();return}else return;if($('tot'))$('tot').textContent=money(total(),draft.cur)});
+document.addEventListener('change',e=>{if(e.target.id=='keep'){S.noPhoto=!e.target.checked;save()}if(e.target.id=='pm'){when=new Date(when.getFullYear(),+e.target.value,1);sel=0;render()}if(e.target.id=='py'){when=new Date(+e.target.value,when.getMonth(),1);sel=0;render()}if(e.target.id=='restore'&&e.target.files[0])restore(e.target.files[0]);if(e.target.id=='key'){try{localStorage.setItem('geminikey',e.target.value.trim())}catch(x){}useKey();render()}if((e.target.id=='file'||e.target.id=='cam')&&e.target.files[0])photo(e.target.files[0]);if(e.target.dataset.f=='cat')render()});
+if(local&&location.protocol=='https:')navigator.serviceWorker?.register('sw.js');
+useKey();draft=blank();render();load();
+window.claude?.use('sample').then(async s=>{if(s&&(await s.limits().catch(()=>null))?.images){sample=s;if(tab==1)render()}});
+</script></body></html>

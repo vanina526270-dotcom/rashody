@@ -1,0 +1,1 @@
+{"name": "Мои расходы", "short_name": "Расходы", "start_url": "./", "display": "standalone", "background_color": "#14161c", "theme_color": "#14161c", "icons": [{"src": "icon.png", "sizes": "512x512", "type": "image/png"}]}
