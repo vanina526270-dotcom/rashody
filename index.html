@@ -80,7 +80,7 @@ if(edit)return `<h1>Расходы</h1><button data-a="edit">Готово</butto
 return `<button data-a="edit" style="float:right">Изменить</button><h1>Расходы</h1><div class="mute">за всё время</div><p class="big">${money(sum(S.recs))}</p>`+S.cats.map(c=>{const l=S.recs.flatMap(split).filter(r=>r.cat==c);return row('cat',c,color(c),c,'Походов: '+l.length,money(sum(l)))}).join('')}
 function form(){const d=draft,opt=(a,v)=>a.map(x=>`<option value="${esc(x)}" ${x==v?'selected':''}>${esc(x)}</option>`).join('');
 return `<h1>Новый чек</h1>
-<p>${sample?'Выбери фото и нажми «Распознать чек». Проверь результат перед сохранением.':local?'Чтобы товары распознавались, добавь ключ Gemini API на вкладке «Настройки».':'Фото сохранится вместе с чеком. Распознавание здесь сейчас недоступно.'}</p>
+<p>${sample?'Выбери фото и нажми «Распознать чек». Проверь результат перед сохранением.':local?'':'Фото сохранится вместе с чеком. Распознавание здесь сейчас недоступно.'}</p>
 <p>Сфотографировать</p><input type="file" id="cam" accept="image/*" capture="environment" ${busy?'disabled':''}><p>Выбрать из галереи</p><input type="file" id="file" accept="image/jpeg,image/png,image/webp" ${busy?'disabled':''}>
 <p><label><input type="checkbox" id="keep" style="width:auto" ${S.noPhoto?'':'checked'}> <span>Сохранять фото чека</span></label><br><small class="mute">Фото хранятся 3 месяца после добавления чека.</small></p>${d.photo?`<img src="${d.photo}" alt="Фото чека" style="max-height:220px">`:''}
 ${d.photo?`<div class="g"><button data-a="recognize" ${busy||!sample?'disabled':''}>Распознать чек</button><button data-a="nophoto" ${busy?'disabled':''}>Удалить фото</button></div>`:''}
